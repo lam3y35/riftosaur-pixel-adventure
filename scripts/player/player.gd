@@ -21,6 +21,24 @@ signal flight_started(flight_type: int, duration: float)
 signal flight_warning(remaining_time: float)
 signal flight_ended()
 signal flight_time_updated(remaining_time: float, total_time: float)
+signal attack_performed(world_pos: Vector2)
+signal overdrive_started(duration: float)
+signal overdrive_ended()
+signal trap_survived(trap_kind: int)
+signal super_bounced(world_pos: Vector2)
+signal flow_hopped(world_pos: Vector2)
+signal gravity_flipped(new_dir: float)
+signal mech_ejected()
+signal rift_form_changed(new_form: int)
+
+const CombatProjectileScript = preload("res://scripts/objects/combat_projectile.gd")
+
+enum RiftForm {
+	NONE = 0,
+	GRAVITY_FLIP = 1,
+	MECH_SUIT = 2,
+	PLASMA_SURF = 3
+}
 
 var last_cause_of_death: String = "Collision"
 
@@ -83,6 +101,27 @@ var flight_up_input: bool = false
 var flight_down_input: bool = false
 var flight_anim_timer: float = 0.0
 var flight_overlay: Sprite2D = null
+
+# Riftosaur 2.0 Action-Combat, Overdrive, Movement Tech & Rift Forms
+var attack_cooldown: float = 1.1
+var attack_cooldown_timer: float = 0.0
+var is_overdrive_active: bool = false
+var overdrive_timer: float = 0.0
+var overdrive_total_duration: float = 6.0
+var _trap_was_active: bool = false
+var _trap_active_kind: int = 0
+var _trap_took_damage: bool = false
+var max_air_jumps: int = 0
+var air_jumps_used: int = 0
+var dive_shockwave_level: int = 0
+var air_stomp_chain: int = 0
+var _flow_hop_window: float = 0.0
+var _recent_dive_timer: float = 0.0
+var rift_form: int = RiftForm.NONE
+var gravity_dir: float = 1.0
+var mech_armor_active: bool = false
+var _mech_fire_timer: float = 0.0
+var _surf_phase: float = 0.0
 
 const SKIN_TEXTURES: Dictionary = {
 	"classic": "res://assets/sprites/dinosaur_sheet_classic.png",
@@ -158,7 +197,7 @@ func _process(delta: float) -> void:
 	if not is_physics_processing() and state_machine.current_state == PlayerStateMachine.State.IDLE:
 		state_machine.time_in_state += delta
 		_update_presentation(delta)
-	if global_position.y < 200.0:
+	if global_position.y < 200.0 or rift_form != RiftForm.NONE or is_overdrive_active:
 		queue_redraw()
 	elif _was_drawing_landing_guide:
 		_was_drawing_landing_guide = false
@@ -167,7 +206,34 @@ func _process(delta: float) -> void:
 var _was_drawing_landing_guide: bool = false
 
 func _draw() -> void:
-	if global_position.y >= 195.0 or state_machine.current_state == PlayerStateMachine.State.DEAD:
+	# 1. Rift Form Procedural Pixel Overlays (Mech Exosuit / Plasma Surfboard / Gravity Halo)
+	if state_machine.current_state != PlayerStateMachine.State.DEAD:
+		if rift_form == RiftForm.MECH_SUIT:
+			# Armored Cyber-Dino Mech Exosuit
+			draw_rect(Rect2(-15.0, -18.0, 30.0, 32.0), Color(0.14, 0.22, 0.34, 0.85))
+			draw_rect(Rect2(-15.0, -18.0, 30.0, 32.0), Color(0.95, 0.28, 0.52, 0.95), false, 2.0)
+			# Twin shoulder cannons
+			draw_rect(Rect2(10.0, -13.0, 11.0, 4.0), Color(0.82, 0.88, 0.95))
+			draw_rect(Rect2(10.0, -5.0, 11.0, 4.0), Color(0.82, 0.88, 0.95))
+			draw_rect(Rect2(19.0, -13.0, 3.0, 4.0), Color(1.0, 0.32, 0.58))
+			draw_rect(Rect2(19.0, -5.0, 3.0, 4.0), Color(1.0, 0.32, 0.58))
+			# Glowing visor bar
+			draw_rect(Rect2(-4.0, -14.0, 13.0, 3.5), Color(0.28, 0.98, 1.0))
+			# Thruster jet behind
+			draw_colored_polygon(PackedVector2Array([Vector2(-15, -4), Vector2(-24 - sin(_surf_phase * 2.0) * 4.0, 0), Vector2(-15, 4)]), Color(1.0, 0.55, 0.15, 0.9))
+		elif rift_form == RiftForm.PLASMA_SURF:
+			# Glowing Cyan/Magenta Hover Surfboard underneath feet
+			var tilt: float = clampf(velocity.y * 0.0012, -0.22, 0.22)
+			draw_set_transform(Vector2(0.0, 13.0), tilt)
+			draw_colored_polygon(PackedVector2Array([Vector2(-18, 0), Vector2(-12, -3.5), Vector2(14, -3.5), Vector2(21, 0), Vector2(13, 3.5), Vector2(-14, 3.5)]), Color(0.18, 0.95, 1.0, 0.95))
+			draw_line(Vector2(-14, 0), Vector2(16, 0), Color(1.0, 0.28, 0.82, 0.95), 2.0)
+			draw_colored_polygon(PackedVector2Array([Vector2(-18, -2), Vector2(-32, 0), Vector2(-18, 2)]), Color(0.32, 0.96, 1.0, 0.65))
+			draw_set_transform(Vector2.ZERO, 0.0)
+		elif rift_form == RiftForm.GRAVITY_FLIP:
+			var g_col := Color(0.75, 0.32, 1.0, 0.72) if gravity_dir < 0.0 else Color(0.25, 0.92, 1.0, 0.65)
+			draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 18, g_col, 1.6)
+
+	if global_position.y >= 195.0 or state_machine.current_state == PlayerStateMachine.State.DEAD or rift_form == RiftForm.GRAVITY_FLIP:
 		return
 	_was_drawing_landing_guide = true
 	var ground_local_y: float = 229.0 - global_position.y
@@ -200,6 +266,12 @@ func _physics_process(delta: float) -> void:
 	# Horizontal speed progression
 	if state_machine.current_state != PlayerStateMachine.State.DEAD and state_machine.current_state != PlayerStateMachine.State.IDLE:
 		var extra_vx: float = bonus_forward_vx + (trap_speed_penalty if trap_debuff_timer > 0.0 else 0.0)
+		if is_overdrive_active:
+			extra_vx += 65.0
+		if rift_form == RiftForm.PLASMA_SURF:
+			extra_vx += 105.0
+		elif rift_form == RiftForm.MECH_SUIT:
+			extra_vx += 25.0
 		if state_machine.current_state == PlayerStateMachine.State.SLIDE and icy_slide_boost > 0.0:
 			extra_vx += icy_slide_boost
 		if state_machine.current_state == PlayerStateMachine.State.AIR_DASH:
@@ -227,9 +299,30 @@ func _physics_process(delta: float) -> void:
 
 func _update_timers(delta: float) -> void:
 	state_machine.update(delta)
+	_surf_phase += delta * 9.0
 
 	if skill_manager:
 		skill_manager.update(delta)
+
+	if attack_cooldown_timer > 0.0:
+		attack_cooldown_timer = maxf(attack_cooldown_timer - delta, 0.0)
+
+	if _flow_hop_window > 0.0:
+		_flow_hop_window = maxf(_flow_hop_window - delta, 0.0)
+
+	if _recent_dive_timer > 0.0:
+		_recent_dive_timer = maxf(_recent_dive_timer - delta, 0.0)
+
+	if is_overdrive_active:
+		overdrive_timer = maxf(overdrive_timer - delta, 0.0)
+		if overdrive_timer <= 0.0:
+			end_overdrive()
+
+	if rift_form == RiftForm.MECH_SUIT and state_machine.current_state != PlayerStateMachine.State.DEAD:
+		_mech_fire_timer -= delta
+		if _mech_fire_timer <= 0.0:
+			_mech_fire_timer = 0.24
+			_fire_mech_twin_lasers()
 
 	if invulnerability_timer > 0.0:
 		invulnerability_timer = maxf(invulnerability_timer - delta, 0.0)
@@ -252,6 +345,11 @@ func _update_timers(delta: float) -> void:
 
 	trap_debuff_timer = maxf(trap_speed_timer, maxf(trap_gravity_timer, maxf(trap_glitch_timer, trap_skill_jam_timer)))
 	if trap_debuff_timer <= 0.0:
+		if _trap_was_active:
+			_trap_was_active = false
+			if not _trap_took_damage and state_machine.current_state != PlayerStateMachine.State.DEAD:
+				trap_survived.emit(_trap_active_kind)
+			_trap_took_damage = false
 		trap_speed_penalty = 0.0
 		trap_gravity_mult = 1.0
 		if sprite:
@@ -276,9 +374,34 @@ func _process_state(delta: float) -> void:
 	if Input.is_action_just_pressed("skill"):
 		use_skill()
 
+	# Rift Form special physics overrides (Plasma Surfboard & Gravity-Flip)
+	if rift_form == RiftForm.PLASMA_SURF and not is_flying:
+		var carve_up: bool = Input.is_action_pressed("jump") or jump_held
+		velocity.y = -215.0 if carve_up else 195.0
+		if position.y <= 54.0 and velocity.y < 0.0:
+			position.y = 54.0
+			velocity.y = 0.0
+		elif position.y >= 216.0 and velocity.y > 0.0:
+			position.y = 216.0
+			velocity.y = 0.0
+		return
+
+	if rift_form == RiftForm.GRAVITY_FLIP and not is_flying:
+		if Input.is_action_just_pressed("jump"):
+			flip_gravity()
+		velocity.y += config.gravity * 1.15 * gravity_dir * delta
+		velocity.y = clampf(velocity.y, -560.0, 560.0)
+		return
+
 	# Buffer jump input
 	if Input.is_action_just_pressed("jump"):
 		jump_buffer_timer = config.jump_buffer_time
+		# Sky Claws Mid-Air Double Jump (only when max_air_jumps > 0!)
+		if not is_on_floor() and coyote_timer <= 0.0 and not is_flying and max_air_jumps > 0 and air_jumps_used < max_air_jumps:
+			var st_dj := state_machine.current_state
+			if st_dj == PlayerStateMachine.State.JUMP_RISE or st_dj == PlayerStateMachine.State.JUMP_APEX or st_dj == PlayerStateMachine.State.JUMP_FALL or st_dj == PlayerStateMachine.State.DIVE:
+				_execute_air_jump()
+				return
 
 	# Jump release early (respects Accessibility auto_hold_jump)
 	if Input.is_action_just_released("jump") and is_jump_holding and not auto_hold_jump:
@@ -318,10 +441,29 @@ func trigger_jump_press() -> void:
 	if state_machine.current_state == PlayerStateMachine.State.DEAD:
 		return
 	jump_held = true
+	if rift_form == RiftForm.PLASMA_SURF:
+		return
+	if rift_form == RiftForm.GRAVITY_FLIP:
+		flip_gravity()
+		return
 	jump_buffer_timer = config.jump_buffer_time
 	if (state_machine.current_state == PlayerStateMachine.State.RUN or state_machine.current_state == PlayerStateMachine.State.IDLE or state_machine.current_state == PlayerStateMachine.State.LAND or coyote_timer > 0.0) and velocity.y >= -10.0:
 		if not is_flying:
 			_execute_jump()
+	elif not is_flying and max_air_jumps > 0 and air_jumps_used < max_air_jumps:
+		_execute_air_jump()
+
+func _execute_air_jump() -> void:
+	air_jumps_used += 1
+	jump_buffer_timer = 0.0
+	jump_hold_timer = 0.0
+	is_jump_holding = true
+	is_ground_slamming = false
+	velocity.y = -config.initial_jump_velocity * 1.12
+	state_machine.change_state(PlayerStateMachine.State.JUMP_RISE)
+	jumped.emit()
+	_apply_takeoff_stretch()
+	_spawn_dust_puff()
 
 func trigger_slide_press() -> void:
 	if state_machine.current_state == PlayerStateMachine.State.DEAD:
@@ -366,18 +508,25 @@ func bounce_launch(force: float, forward_boost: float = 0.0) -> void:
 		# Do not corrupt active flight state on pad contact; grant gentle upward boost instead
 		velocity.y = minf(velocity.y, -180.0)
 		return
+	var is_super: bool = (state_machine.current_state == PlayerStateMachine.State.DIVE or _recent_dive_timer > 0.0)
 	if state_machine.current_state == PlayerStateMachine.State.SLIDE:
 		_exit_slide()
 	jump_buffer_timer = 0.0
 	coyote_timer = 0.0
 	jump_hold_timer = 0.0
 	is_jump_holding = false
-	velocity.y = force * bounce_multiplier
-	if forward_boost > 0.0:
-		bonus_forward_vx = maxf(bonus_forward_vx, forward_boost)
+	air_jumps_used = 0
+	var final_force: float = force * bounce_multiplier * (1.26 if is_super else 1.0)
+	velocity.y = final_force
+	var final_fwd: float = maxf(forward_boost, 95.0) if is_super else forward_boost
+	if final_fwd > 0.0:
+		bonus_forward_vx = maxf(bonus_forward_vx, final_fwd)
+	_flow_hop_window = 0.14
 	state_machine.change_state(PlayerStateMachine.State.JUMP_RISE)
 	_apply_takeoff_stretch()
 	jumped.emit()
+	if is_super:
+		super_bounced.emit(global_position)
 
 func _handle_ground_state(_delta: float) -> void:
 	# Check for buffered or immediate jump
@@ -447,6 +596,7 @@ func _handle_jump_fall_state(delta: float) -> void:
 
 func _trigger_dive() -> void:
 	is_jump_holding = false
+	_recent_dive_timer = 0.25
 	velocity.y = config.dive_velocity
 	state_machine.change_state(PlayerStateMachine.State.DIVE)
 	dived.emit()
@@ -550,6 +700,10 @@ func _execute_jump() -> void:
 	coyote_timer = 0.0
 	jump_hold_timer = 0.0
 	is_jump_holding = true
+	if _flow_hop_window > 0.0:
+		_flow_hop_window = 0.0
+		bonus_forward_vx = maxf(bonus_forward_vx, 48.0)
+		flow_hopped.emit(global_position)
 	velocity.y = -config.initial_jump_velocity
 	state_machine.change_state(PlayerStateMachine.State.JUMP_RISE)
 	jumped.emit()
@@ -577,16 +731,21 @@ func _exit_slide() -> void:
 
 func _post_movement_check(_delta: float) -> void:
 	if is_on_floor():
+		air_jumps_used = 0
+		air_stomp_chain = 0
 		var st = state_machine.current_state
 		if st == PlayerStateMachine.State.JUMP_FALL or st == PlayerStateMachine.State.JUMP_RISE or st == PlayerStateMachine.State.JUMP_APEX or st == PlayerStateMachine.State.DIVE or st == PlayerStateMachine.State.AIR_DASH:
+			var was_dive: bool = (st == PlayerStateMachine.State.DIVE)
 			# Just landed
 			velocity.y = 0.0
 			landed.emit()
 			_spawn_dust_puff()
 			_apply_landing_squash()
+			if was_dive:
+				_flow_hop_window = 0.14
 
-			if is_ground_slamming:
-				_execute_ground_slam_shockwave()
+			if is_ground_slamming or (was_dive and dive_shockwave_level > 0) or rift_form == RiftForm.MECH_SUIT:
+				_execute_ground_slam_shockwave(140.0 if is_ground_slamming else (120.0 if dive_shockwave_level >= 2 else 95.0))
 				is_ground_slamming = false
 
 			if skill_manager:
@@ -644,6 +803,36 @@ func hit_hazard(cause: String = "Collision", force: bool = false, hazard: Hazard
 		return
 	if invulnerability_timer > 0.0 and not force:
 		return
+
+	# True Fever Overdrive Rampage: smash straight through hazards!
+	if not force and is_overdrive_active:
+		if is_instance_valid(hazard):
+			if hazard.category == Hazard.Category.ENVIRONMENTAL:
+				velocity.y = -320.0
+				bonus_forward_vx = maxf(bonus_forward_vx, 120.0)
+			else:
+				hazard.destroy_hazard()
+				hazard_broken.emit(hazard, "overdrive")
+		_play_shield_break_fx()
+		return
+
+	# Rift-Mech Armor Shield: ejects mech safely instead of hurting hearts!
+	if not force and rift_form == RiftForm.MECH_SUIT and mech_armor_active:
+		mech_armor_active = false
+		set_rift_form(RiftForm.NONE)
+		invulnerability_timer = maxf(invulnerability_timer, 1.0)
+		if is_instance_valid(hazard):
+			if hazard.category == Hazard.Category.ENVIRONMENTAL:
+				velocity.y = -320.0
+			else:
+				hazard.destroy_hazard()
+				hazard_broken.emit(hazard, "mech_eject")
+		_play_shield_break_fx()
+		mech_ejected.emit()
+		return
+
+	if _trap_was_active:
+		_trap_took_damage = true
 
 	# Stone Shield absorption check
 	if not force and skill_manager and skill_manager.has_shield:
@@ -774,15 +963,15 @@ func execute_ground_slam() -> void:
 	velocity.y = 700.0
 	dived.emit()
 
-func _execute_ground_slam_shockwave() -> void:
+func _execute_ground_slam_shockwave(radius: float = 140.0) -> void:
 	if not is_inside_tree():
 		return
 	var hazards = get_tree().get_nodes_in_group("hazards")
 	for h in hazards:
 		if h is Hazard and not h.is_destroyed:
 			var dist = global_position.distance_to(h.global_position)
-			if dist <= 140.0:
-				if h.category == Hazard.Category.BREAKABLE or h.category == Hazard.Category.CRAWLER:
+			if dist <= radius:
+				if h.category == Hazard.Category.BREAKABLE or h.category == Hazard.Category.CRAWLER or h.category == Hazard.Category.PROJECTILE:
 					h.destroy_hazard()
 					hazard_broken.emit(h, "ground_slam")
 
@@ -868,9 +1057,147 @@ func set_hearts(total: int) -> void:
 	current_hearts = max_hearts
 	hearts_changed.emit(current_hearts, max_hearts)
 
+func heal_heart(amount: int = 1) -> void:
+	if state_machine.current_state == PlayerStateMachine.State.DEAD:
+		return
+	var prev: int = current_hearts
+	current_hearts = mini(current_hearts + maxi(amount, 1), max_hearts)
+	if current_hearts != prev:
+		hearts_changed.emit(current_hearts, max_hearts)
+
+func can_attack() -> bool:
+	return state_machine.current_state != PlayerStateMachine.State.DEAD and attack_cooldown_timer <= 0.0
+
+func trigger_attack() -> bool:
+	if not can_attack():
+		return false
+	attack_cooldown_timer = attack_cooldown * (0.65 if is_overdrive_active else 1.0)
+	_play_attack_anim()
+
+	# 1. Immediate melee cleave (95px forward)
+	if is_inside_tree():
+		for h in get_tree().get_nodes_in_group("hazards"):
+			if is_instance_valid(h) and h is Hazard and not h.is_destroyed:
+				var dx: float = h.global_position.x - global_position.x
+				var dy: float = absf(h.global_position.y - global_position.y)
+				if dx >= -10.0 and dx <= 95.0 and dy <= 44.0:
+					if h.category == Hazard.Category.BREAKABLE or h.category == Hazard.Category.CRAWLER or h.category == Hazard.Category.AIRBORNE or h.category == Hazard.Category.PROJECTILE:
+						if h.has_method("take_damage"):
+							h.take_damage(2, "rift_strike", self)
+						else:
+							h.destroy_hazard()
+							hazard_broken.emit(h, "rift_strike")
+
+		# Melee cleave also hits active bosses if within reach
+		for b in get_tree().get_nodes_in_group("active_boss"):
+			if is_instance_valid(b) and b.has_method("take_boss_damage") and b.has_method("is_alive") and b.is_alive():
+				var bpos: Vector2 = b.get_target_position() if b.has_method("get_target_position") else (b as Node2D).global_position
+				if global_position.distance_to(bpos) <= 115.0:
+					b.take_boss_damage(2, "rift_strike")
+
+		# 2. Launch forward Ember Bolt projectile
+		var target_parent: Node = fx_container if is_instance_valid(fx_container) else get_parent()
+		if target_parent:
+			var bolt := CombatProjectileScript.new()
+			bolt.kind = CombatProjectileScript.ProjectileKind.EMBER_BOLT
+			bolt.damage = 2 if is_overdrive_active else 1
+			bolt.speed = 560.0
+			bolt.velocity = Vector2(560.0, 0.0)
+			bolt.pierce = 2
+			bolt.max_lifetime = 0.52
+			bolt.owner_player = self
+			bolt.source_tag = "rift_strike"
+			bolt.global_position = global_position + Vector2(18.0, -4.0)
+			target_parent.add_child(bolt)
+
+	attack_performed.emit(global_position)
+	return true
+
+func start_overdrive(duration: float = 6.0) -> void:
+	if state_machine.current_state == PlayerStateMachine.State.DEAD:
+		return
+	overdrive_total_duration = maxf(duration, 1.0)
+	overdrive_timer = maxf(overdrive_timer, overdrive_total_duration)
+	if not is_overdrive_active:
+		is_overdrive_active = true
+		overdrive_started.emit(overdrive_total_duration)
+
+func end_overdrive() -> void:
+	if not is_overdrive_active:
+		return
+	is_overdrive_active = false
+	overdrive_timer = 0.0
+	invulnerability_timer = maxf(invulnerability_timer, 0.65)
+	overdrive_ended.emit()
+
+func set_rift_form(new_form: int) -> void:
+	if rift_form == new_form:
+		return
+	# Clean up previous form
+	if rift_form == RiftForm.GRAVITY_FLIP:
+		gravity_dir = 1.0
+		up_direction = Vector2.UP
+		if sprite:
+			sprite.flip_v = false
+	rift_form = new_form
+	mech_armor_active = (new_form == RiftForm.MECH_SUIT)
+	_mech_fire_timer = 0.12
+	if new_form == RiftForm.GRAVITY_FLIP:
+		gravity_dir = 1.0
+		up_direction = Vector2.UP
+		if state_machine.current_state == PlayerStateMachine.State.SLIDE:
+			_exit_slide()
+	elif new_form == RiftForm.PLASMA_SURF:
+		if state_machine.current_state == PlayerStateMachine.State.SLIDE:
+			_exit_slide()
+		velocity.y = 0.0
+	elif new_form == RiftForm.NONE:
+		gravity_dir = 1.0
+		up_direction = Vector2.UP
+		if sprite:
+			sprite.flip_v = false
+		invulnerability_timer = maxf(invulnerability_timer, 0.85)
+		if not is_on_floor() and state_machine.current_state != PlayerStateMachine.State.DEAD:
+			state_machine.change_state(PlayerStateMachine.State.JUMP_FALL)
+	rift_form_changed.emit(new_form)
+	queue_redraw()
+
+func flip_gravity() -> void:
+	if rift_form != RiftForm.GRAVITY_FLIP or state_machine.current_state == PlayerStateMachine.State.DEAD:
+		return
+	gravity_dir = -gravity_dir
+	up_direction = Vector2(0.0, -gravity_dir)
+	velocity.y = 320.0 * gravity_dir
+	if sprite:
+		sprite.flip_v = (gravity_dir < 0.0)
+	_apply_takeoff_stretch()
+	jumped.emit()
+	gravity_flipped.emit(gravity_dir)
+	queue_redraw()
+
+func _fire_mech_twin_lasers() -> void:
+	var target_parent: Node = fx_container if is_instance_valid(fx_container) else get_parent()
+	if target_parent == null:
+		return
+	for y_off in [-11.0, -3.0]:
+		var laser := CombatProjectileScript.new()
+		laser.kind = CombatProjectileScript.ProjectileKind.MECH_LASER
+		laser.damage = 1
+		laser.speed = 660.0
+		laser.velocity = Vector2(660.0, 0.0)
+		laser.pierce = 1
+		laser.max_lifetime = 0.72
+		laser.owner_player = self
+		laser.source_tag = "mech_laser"
+		laser.global_position = global_position + Vector2(22.0, y_off)
+		target_parent.add_child(laser)
+
 func apply_trap_debuff(duration: float = 3.5, speed_boost: float = 115.0, kind: int = 0) -> void:
 	if state_machine.current_state == PlayerStateMachine.State.DEAD or practice_immortal:
 		return
+	_trap_was_active = true
+	_trap_active_kind = clampi(kind, 0, 3)
+	_trap_took_damage = false
 	trap_type = clampi(kind, 0, 3)
 	var tint := Color(1.5, 0.85, 0.2)
 	match trap_type:
@@ -997,6 +1324,25 @@ func reset() -> void:
 	trap_gravity_mult = 1.0
 	trap_glitch_timer = 0.0
 	trap_skill_jam_timer = 0.0
+	_trap_was_active = false
+	_trap_active_kind = 0
+	_trap_took_damage = false
+	attack_cooldown_timer = 0.0
+	is_overdrive_active = false
+	overdrive_timer = 0.0
+	max_air_jumps = 0
+	air_jumps_used = 0
+	dive_shockwave_level = 0
+	air_stomp_chain = 0
+	_flow_hop_window = 0.0
+	_recent_dive_timer = 0.0
+	rift_form = RiftForm.NONE
+	gravity_dir = 1.0
+	up_direction = Vector2.UP
+	mech_armor_active = false
+	_mech_fire_timer = 0.0
+	if sprite:
+		sprite.flip_v = false
 	current_hearts = max_hearts
 	hearts_changed.emit(current_hearts, max_hearts)
 	if _trick_tween and _trick_tween.is_valid():

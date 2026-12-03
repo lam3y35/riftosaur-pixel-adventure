@@ -9,6 +9,12 @@ const FXManagerScript = preload("res://scripts/effects/fx_manager.gd")
 const GemScene = preload("res://scenes/objects/collectible_gem.tscn")
 const SkillPickupScene = preload("res://scenes/objects/skill_pickup.tscn")
 const TrapPickupScene = preload("res://scenes/objects/trap_pickup.tscn")
+const DynamicChunkComposerScript = preload("res://scripts/world/dynamic_chunk_composer.gd")
+const WeaponEvolutionScript = preload("res://scripts/systems/weapon_evolution_system.gd")
+const RiftDimensionScript = preload("res://scripts/gameplay/rift_dimension_manager.gd")
+const BossEncounterScript = preload("res://scripts/gameplay/boss_encounter.gd")
+const XPShardScript = preload("res://scripts/objects/xp_shard.gd")
+const RiftRingScript = preload("res://scripts/objects/rift_ring.gd")
 
 @onready var player: Player = $Player
 @onready var camera: GameCamera = $GameCamera
@@ -70,7 +76,19 @@ const CHUNK_WIDTH: float = 480.0
 
 # Session 8 Level Generator & Deterministic Seeding
 var level_generator: LevelGenerator = LevelGenerator.new()
+var dynamic_composer: DynamicChunkComposerScript = DynamicChunkComposerScript.new()
+var weapon_evo: WeaponEvolutionScript = null
+var rift_dim: RiftDimensionScript = null
+var boss_encounter: BossEncounterScript = null
 var run_seed: int = 0
+
+# Riftosaur 2.0 Stage Campaign & Boss Progression
+var campaign_stage_id: int = 0 # 0 = Endless, 1..4 = Stage Campaign
+var stage_boss_distance_m: float = 320.0
+var _boss_triggered_for_world: bool = false
+var _stage_cleared: bool = false
+var _evo_draft_paused: bool = false
+var _next_endless_boss_m: float = 225.0
 
 # Live Tutorial, Practice Sections, Adaptive Hints & Custom Maps
 var tutorial_active: bool = false
@@ -119,6 +137,24 @@ func _ready() -> void:
 	fx_manager.name = "FXManager"
 	fx_manager.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(fx_manager)
+
+	weapon_evo = WeaponEvolutionScript.new()
+	weapon_evo.name = "WeaponEvolutionSystem"
+	weapon_evo.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(weapon_evo)
+	weapon_evo.bind(player, fx_container)
+
+	rift_dim = RiftDimensionScript.new()
+	rift_dim.name = "RiftDimensionManager"
+	rift_dim.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(rift_dim)
+	rift_dim.bind(player, fx_container)
+
+	boss_encounter = BossEncounterScript.new()
+	boss_encounter.name = "BossEncounter"
+	boss_encounter.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(boss_encounter)
+	boss_encounter.bind(player, fx_container)
 
 	player.fx_container = fx_container
 
@@ -194,6 +230,39 @@ func _ready() -> void:
 	player.flight_started.connect(_on_player_flight_started)
 	player.flight_time_updated.connect(func(r, tot): hud.update_flight_timer(r, tot))
 	player.flight_ended.connect(_on_player_flight_ended)
+	player.attack_performed.connect(_on_player_attack_performed)
+	player.overdrive_started.connect(_on_player_overdrive_started)
+	player.overdrive_ended.connect(_on_player_overdrive_ended)
+	player.trap_survived.connect(_on_player_trap_survived)
+	player.super_bounced.connect(_on_player_super_bounced)
+	player.flow_hopped.connect(_on_player_flow_hopped)
+	player.gravity_flipped.connect(_on_player_gravity_flipped)
+	player.mech_ejected.connect(_on_player_mech_ejected)
+
+	weapon_evo.xp_changed.connect(_on_weapon_xp_changed)
+	weapon_evo.level_up_choices_ready.connect(_on_weapon_level_up_choices_ready)
+	weapon_evo.evolution_applied.connect(_on_weapon_evolution_applied)
+	weapon_evo.tesla_arc_fired.connect(func(_pts): audio_manager.play_air_dash())
+
+	rift_dim.dimension_started.connect(_on_rift_dimension_started)
+	rift_dim.dimension_updated.connect(_on_rift_dimension_updated)
+	rift_dim.dimension_ended.connect(_on_rift_dimension_ended)
+
+	boss_encounter.boss_started.connect(_on_boss_started)
+	boss_encounter.boss_hp_changed.connect(_on_boss_hp_changed)
+	boss_encounter.boss_phase_changed.connect(_on_boss_phase_changed)
+	boss_encounter.boss_damaged.connect(_on_boss_damaged)
+	boss_encounter.boss_defeated.connect(_on_boss_defeated)
+	boss_encounter.finish_portal_crossed.connect(_on_finish_portal_crossed)
+	boss_encounter.counter_orb_reflected.connect(_on_counter_orb_reflected)
+
+	if hud.rift2_ui:
+		hud.rift2_ui.attack_requested.connect(_on_hud_attack)
+		hud.rift2_ui.evolution_chosen.connect(_on_evo_chosen)
+		hud.rift2_ui.campaign_stage_selected.connect(_on_campaign_stage_selected)
+		hud.rift2_ui.next_stage_requested.connect(_on_next_stage_requested)
+		hud.rift2_ui.replay_stage_requested.connect(restart_run)
+		hud.rift2_ui.victory_menu_requested.connect(go_to_title_menu)
 
 	if player.skill_manager:
 		player.skill_manager.skill_equipped.connect(_on_skill_equipped)
@@ -486,7 +555,7 @@ func _reset_world_state() -> void:
 	is_fever_active = false
 	_procedural_chunks_spawned = 0
 	_skill_bag.clear()
-	_next_skill_spawn_m = 45.0
+	_next_skill_spawn_m = 28.0
 	_tier_last_spawn_m = {1: -999.0, 2: -999.0, 3: -999.0, 4: -999.0}
 	_last_global_hazard_x = -500.0
 	_skill_lab_next_wave_x = 340.0
@@ -494,6 +563,21 @@ func _reset_world_state() -> void:
 	_custom_active_section_idx = 0
 	_custom_total_end_x = 0.0
 	_custom_map_completed = false
+	_boss_triggered_for_world = false
+	_stage_cleared = false
+	_evo_draft_paused = false
+	_next_endless_boss_m = 225.0
+	stage_boss_distance_m = 320.0 + float(maxi(campaign_stage_id - 1, 0)) * 60.0
+	if dynamic_composer:
+		dynamic_composer.reset()
+	if weapon_evo:
+		weapon_evo.reset()
+	if rift_dim:
+		rift_dim.reset()
+	if boss_encounter:
+		boss_encounter.reset()
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.hide_all_overlays()
 	if player.skill_manager:
 		player.skill_manager.skill_lab_infinite = skill_lab_active
 	_hide_transient_tips_and_toasts()
@@ -510,29 +594,30 @@ func _reset_world_state() -> void:
 	hud.hide_flight_hud()
 	_apply_equipped_perks_and_cosmetics(false)
 
-	current_world_index = 0
-	if not world_themes.is_empty() and world_themes[0] != null:
-		var t0 = world_themes[0]
+	current_world_index = clampi(campaign_stage_id - 1, 0, world_themes.size() - 1) if (campaign_stage_id > 0 and not world_themes.is_empty()) else 0
+	if not world_themes.is_empty() and world_themes[current_world_index] != null:
+		var t0 = world_themes[current_world_index]
 		next_transition_distance_m = t0.transition_distance_m
 		if parallax_bg:
 			parallax_bg.apply_theme_immediate(t0)
 		hud.update_world_name(t0.world_name)
 
 	if run_seed == 0:
-		run_seed = int((Time.get_ticks_usec() + randi()) % 900000 + 100000)
+		run_seed = int((Time.get_ticks_usec() ^ randi()) % 900000 + 100000)
 	level_generator.set_seed(run_seed)
 	hud.update_seed(run_seed)
 	_refill_skill_bag()
 
-	# Initial opening chunks: keep runway clear if entering Tutorial or Skill Lab, otherwise smooth opening chunks
+	# Initial opening chunks: keep runway clear if entering Tutorial or Skill Lab,
+	# otherwise compose brand-new randomized algorithmic opening chunks (zero repeated runs!)
 	_spawn_left_ground_extension()
-	_spawn_chunk_by_index(0, not (tutorial_active or skill_lab_active)) # Chunk 1: Opening breather (0..480)
+	_spawn_chunk_by_index(0, not (tutorial_active or skill_lab_active)) # Chunk 1: Opening runway (0..480)
 	if tutorial_active or skill_lab_active or (current_mode == 3 and _practice_entry_pending):
 		_spawn_chunk_by_index(0, false)
 		_spawn_chunk_by_index(0, false)
 	else:
-		_spawn_chunk_by_index(1, true)  # Chunk 2: First low hop + glittering gem arc (480..960)
-		_spawn_chunk_by_index(5, true)  # Chunk 3: Stepping crate + reward trail (960..1440)
+		_spawn_dynamic_opening_chunk()
+		_spawn_dynamic_opening_chunk()
 
 func _physics_process(delta: float) -> void:
 	if not is_game_started or is_game_over or is_paused:
@@ -579,16 +664,46 @@ func _physics_process(delta: float) -> void:
 	elif custom_map_active:
 		_update_custom_map_progression()
 
-	# Combo decay & Fever feedback
-	if combo_count > 0:
-		combo_timer = maxf(combo_timer - delta, 0.0)
-		if combo_timer <= 0.0:
-			combo_count = 0
-			combo_multiplier = 1
-			is_fever_active = false
-			audio_manager.set_music_pitch(1.0)
+	# Combo decay & Fever/Overdrive feedback
+	if combo_count > 0 or player.is_overdrive_active:
+		if not player.is_overdrive_active:
+			combo_timer = maxf(combo_timer - delta, 0.0)
+			if combo_timer <= 0.0:
+				combo_count = 0
+				combo_multiplier = 1
+				is_fever_active = false
+				audio_manager.set_music_pitch(1.0)
+		var bar_ratio: float = (player.overdrive_timer / maxf(player.overdrive_total_duration, 0.1)) if player.is_overdrive_active else (combo_timer / 3.6)
 		if hud.has_method("update_combo"):
-			hud.update_combo(combo_count, combo_multiplier, is_fever_active, combo_timer / 2.8)
+			hud.update_combo(combo_count, combo_multiplier, is_fever_active or player.is_overdrive_active, bar_ratio)
+
+	# Riftosaur 2.0: Weapon Evolutions, Rift Portals/Dimensions, Stage Boss Encounters & HUD
+	var is_standard_run: bool = (not tutorial_active and not skill_lab_active and not custom_map_active and practice_section_index < 0)
+	if weapon_evo and is_standard_run:
+		weapon_evo.tick(delta, true)
+	if rift_dim:
+		var allow_portals: bool = is_standard_run and current_mode != 3 and (boss_encounter == null or not boss_encounter.is_alive()) and not _stage_cleared
+		rift_dim.try_spawn_portal(distance_m, allow_portals, level_generator.rng)
+		rift_dim.tick(delta, true, level_generator.rng)
+	if boss_encounter:
+		boss_encounter.tick(delta, true, level_generator.rng)
+		if is_standard_run and current_mode != 3 and not _stage_cleared and not boss_encounter.is_alive() and not boss_encounter._finish_portal_active:
+			if campaign_stage_id > 0:
+				if not _boss_triggered_for_world and distance_m >= stage_boss_distance_m:
+					_boss_triggered_for_world = true
+					if rift_dim and rift_dim.is_active():
+						rift_dim.end_dimension()
+					boss_encounter.start_boss(campaign_stage_id, true)
+			elif DisplayServer.get_name() != "headless" and distance_m >= _next_endless_boss_m:
+				_next_endless_boss_m += 260.0
+				if rift_dim and rift_dim.is_active():
+					rift_dim.end_dimension()
+				boss_encounter.start_boss((current_world_index % 4) + 1, false)
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.update_attack_cooldown(player.attack_cooldown_timer, player.attack_cooldown, player.is_overdrive_active)
+		var show_prog: bool = is_standard_run and current_mode != 3
+		var pct: float = (distance_m / maxf(stage_boss_distance_m, 1.0)) if campaign_stage_id > 0 else (fmod(distance_m, 250.0) / 250.0)
+		hud.rift2_ui.update_stage_progress(show_prog, campaign_stage_id, pct, boss_encounter != null and boss_encounter.is_alive())
 
 	# Camera dynamic flight zoom framing; keep ground run locked at crisp 1.0 zoom (no shimmer)
 	if camera:
@@ -605,8 +720,8 @@ func _physics_process(delta: float) -> void:
 		challenge_service.check_run_progress(distance_m, current_score, current_mode)
 		_check_mastery_progress()
 
-	# World Transition
-	if not skill_lab_active and not tutorial_active and not custom_map_active and distance_m >= next_transition_distance_m and not world_themes.is_empty():
+	# World Transition (Endless Mode only; Stage Campaign stays in its signature Biome until Boss Finish Portal!)
+	if campaign_stage_id == 0 and not skill_lab_active and not tutorial_active and not custom_map_active and (boss_encounter == null or not boss_encounter.is_alive()) and distance_m >= next_transition_distance_m and not world_themes.is_empty():
 		_trigger_world_transition()
 
 	hud.update_hud(current_score, distance_m, save_service.get_mode_best_score(current_mode), save_service.get_points())
@@ -696,7 +811,7 @@ func _check_near_misses() -> void:
 					save_service.record_milestone("total_near_misses", 1, false)
 				var pts = int(roundf(30.0 * _cached_near_miss_mult)) * combo_multiplier
 				bonus_score += pts
-				_bump_combo(player.global_position + Vector2(0, -14), "", Color(0.45, 0.98, 1.0))
+				_bump_combo(player.global_position + Vector2(0, -14), "GRAZE! +%d" % pts, Color(0.45, 0.98, 1.0))
 			continue
 		# Trigger just as player clears closely past active hazard body
 		if dx >= 14.0 and dx <= 38.0:
@@ -708,12 +823,12 @@ func _check_near_misses() -> void:
 					save_service.record_milestone("total_near_misses", 1, false)
 				var pts = int(roundf(25.0 * _cached_near_miss_mult)) * combo_multiplier
 				bonus_score += pts
-				_bump_combo(player.global_position + Vector2(0, -18), "", Color(0.45, 0.98, 1.0))
+				_bump_combo(player.global_position + Vector2(0, -18), "CLOSE! +%d" % pts, Color(0.45, 0.98, 1.0))
 
 func _bump_combo(popup_pos: Vector2, label_text: String = "", popup_color: Color = Color(1.0, 0.92, 0.35)) -> void:
 	var prev_mult = combo_multiplier
 	combo_count += 1
-	combo_timer = 2.8
+	combo_timer = 3.6
 	if combo_count > combo_max_this_run:
 		combo_max_this_run = combo_count
 		if save_service and current_mode != 3 and combo_max_this_run > save_service.get_milestone("max_combo_best"):
@@ -722,19 +837,24 @@ func _bump_combo(popup_pos: Vector2, label_text: String = "", popup_color: Color
 	if challenge_service and current_mode != 3 and not custom_map_active:
 		challenge_service.record_combo(combo_count)
 
+	var overdrive_req: int = weapon_evo.get_overdrive_combo_threshold() if weapon_evo else 10
 	if combo_count >= 15:
 		combo_multiplier = 5
-		if not is_fever_active:
-			is_fever_active = true
-			audio_manager.set_music_pitch(1.06)
-	elif combo_count >= 10:
-		combo_multiplier = 4
+	elif combo_count >= overdrive_req:
+		combo_multiplier = maxi(combo_multiplier, 4)
 	elif combo_count >= 6:
 		combo_multiplier = 3
 	elif combo_count >= 3:
 		combo_multiplier = 2
 	else:
 		combo_multiplier = 1
+
+	if combo_count >= overdrive_req and not is_fever_active:
+		is_fever_active = true
+		audio_manager.set_music_pitch(1.10)
+		if player and not tutorial_active and not skill_lab_active:
+			var od_dur: float = weapon_evo.get_overdrive_duration() if weapon_evo else 6.0
+			player.start_overdrive(od_dur)
 
 	if combo_multiplier > prev_mult:
 		audio_manager.play_combo(combo_multiplier)
@@ -800,6 +920,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			player.use_skill(1)
 		elif event.keycode == KEY_3:
 			player.use_skill(2)
+		elif event.keycode == KEY_F or event.keycode == KEY_K or event.keycode == KEY_X:
+			player.trigger_attack()
+	elif not is_game_over and not is_paused and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		player.trigger_attack()
 
 func _is_any_modal_open() -> bool:
 	if hud == null:
@@ -810,6 +934,7 @@ func _is_any_modal_open() -> bool:
 	if hud.skin_shop_dialog and hud.skin_shop_dialog.visible: return true
 	if hud.challenges_dialog and hud.challenges_dialog.visible: return true
 	if hud.practice_hub and hud.practice_hub.has_modal_open(): return true
+	if hud.rift2_ui and (hud.rift2_ui.is_evo_draft_open() or hud.rift2_ui.is_victory_open()): return true
 	return false
 
 func _notification(what: int) -> void:
@@ -903,11 +1028,41 @@ func _spawn_chunk_by_index(idx: int, inject_starter_rewards: bool = false) -> vo
 	_decorate_and_wire_chunk(chunk, inject_starter_rewards, false)
 	next_chunk_x += CHUNK_WIDTH
 
+func _spawn_dynamic_opening_chunk() -> void:
+	var world_id = "plains"
+	if current_world_index < world_themes.size() and world_themes[current_world_index] != null:
+		world_id = world_themes[current_world_index].world_id
+	var chunk: Node2D = dynamic_composer.compose_chunk(
+		level_generator.rng,
+		maxf(distance_m, 10.0),
+		maxf(player.current_speed, 216.0),
+		world_id,
+		current_mode,
+		true,
+		false,
+		_last_global_hazard_x,
+		next_chunk_x
+	)
+	if chunk == null:
+		_spawn_chunk_by_index(1, true)
+		return
+	chunk.position = Vector2(next_chunk_x, 0.0)
+	chunk_container.add_child(chunk)
+	chunk_pool.append(chunk)
+	_decorate_and_wire_chunk(chunk, true, true)
+	next_chunk_x += CHUNK_WIDTH
+
 func _spawn_next_procedural_chunk() -> void:
 	if tutorial_active or skill_lab_active:
 		_spawn_chunk_by_index(0, false)
 		return
 	if custom_map_active:
+		_spawn_chunk_by_index(0, false)
+		return
+	if boss_encounter and (boss_encounter.is_alive() or boss_encounter._finish_portal_active):
+		_spawn_chunk_by_index(0, false)
+		return
+	if rift_dim and rift_dim.active_form == Player.RiftForm.PLASMA_SURF:
 		_spawn_chunk_by_index(0, false)
 		return
 	if practice_section_index >= 0:
@@ -922,12 +1077,36 @@ func _spawn_next_procedural_chunk() -> void:
 	if current_world_index < world_themes.size() and world_themes[current_world_index] != null:
 		world_id = world_themes[current_world_index].world_id
 
+	var avoid_overhang: bool = player.is_flying or (rift_dim != null and rift_dim.active_form == Player.RiftForm.GRAVITY_FLIP)
+
+	# Blend ~70% fresh algorithmic DynamicChunkComposer segments with ~30% signature prefab chunks!
+	var use_dynamic: bool = (dynamic_composer != null) and ((level_generator.rng.randi() % 100) < 70)
+	if use_dynamic:
+		var dchunk: Node2D = dynamic_composer.compose_chunk(
+			level_generator.rng,
+			distance_m,
+			maxf(player.current_speed, 210.0),
+			world_id,
+			current_mode,
+			false,
+			avoid_overhang,
+			_last_global_hazard_x,
+			next_chunk_x
+		)
+		if dchunk != null:
+			dchunk.position = Vector2(next_chunk_x, 0.0)
+			chunk_container.add_child(dchunk)
+			chunk_pool.append(dchunk)
+			_procedural_chunks_spawned += 1
+			_decorate_and_wire_chunk(dchunk, true, true)
+			next_chunk_x += CHUNK_WIDTH
+			return
+
 	var allowed_moves: Array = []
-	var avoid_overhang: bool = player.is_flying
 	var enabled_sk: Array[int] = save_service.get_enabled_map_skills() if save_service else [1, 2, 3, 5]
 	var allow_flight_routes: bool = (current_mode == 3) or enabled_sk.has(int(SkillManager.SkillType.PHOENIX_WINGS))
-	# Hard mode (mode 2) raises effective distance band so denser, movement-rich obstacle chunks appear sooner!
-	var gen_dist: float = distance_m + (180.0 if current_mode == 2 else 0.0)
+	# Accelerate prefab band unlocks so multi-tier platforms, bounce chains & enemies appear early!
+	var gen_dist: float = distance_m + (190.0 if current_mode == 2 else 115.0)
 	var pat = level_generator.select_next_pattern(gen_dist, player.current_speed, world_id, allowed_moves, avoid_overhang, allow_flight_routes, current_mode)
 	if pat == null:
 		_spawn_chunk_by_index(0, false)
@@ -1024,6 +1203,10 @@ func _decorate_and_wire_chunk(chunk: Node2D, allow_rewards: bool, is_procedural:
 			var pad := cur as BouncePad
 			if not pad.launched.is_connected(_on_bounce_pad_triggered):
 				pad.launched.connect(_on_bounce_pad_triggered.bind(pad))
+		elif cur is RiftRingScript:
+			var rr: RiftRingScript = cur as RiftRingScript
+			if not rr.ring_passed.is_connected(_on_rift_ring_passed):
+				rr.ring_passed.connect(_on_rift_ring_passed)
 
 	# Enforce user-selected loadout & meter gating on pre-placed SkillPickups in procedural normal runs
 	for pre_sk in pre_skill_nodes:
@@ -1216,7 +1399,20 @@ func _on_hazard_destroyed(hazard: Hazard) -> void:
 		var col = Color(0.92, 0.56, 0.25) if hazard.category == Hazard.Category.BREAKABLE else Color(0.95, 0.35, 0.32)
 		fx_manager.spawn_burst(hazard.global_position, col, 14, 130.0, TAU, 3.0, 260.0, 0.45)
 		_bump_combo(hazard.global_position, "SMASH! +%d" % pts, Color(1.0, 0.72, 0.22))
-	_hitstop_timer = maxf(_hitstop_timer, 0.032)
+		# Drop magnetized Combat XP Shard for Weapon Evolutions!
+		if current_mode != 3 and not tutorial_active and not skill_lab_active and not custom_map_active and fx_container:
+			var shard := XPShardScript.new()
+			shard.xp_value = 3 if (hazard.category == Hazard.Category.AIRBORNE or hazard.category == Hazard.Category.CRAWLER) else 2
+			shard.position = hazard.global_position + Vector2(0.0, -6.0)
+			shard.collected.connect(_on_xp_shard_collected)
+			fx_container.add_child(shard)
+	if weapon_evo and weapon_evo.record_enemy_kill():
+		if fx_manager and player:
+			fx_manager.spawn_floating_text(player.global_position + Vector2(0, -24), "♥ VAMPIRIC HEAL!", Color(1.0, 0.42, 0.55), 1.1)
+	if player and player.is_overdrive_active:
+		bonus_score += 40 * combo_multiplier
+		player.add_gems(1, 20)
+	_hitstop_timer = maxf(_hitstop_timer, 0.030)
 
 func _on_bounce_pad_triggered(_body: Node2D, _force: float, pad: BouncePad) -> void:
 	if _tut_bounce_done == false and tutorial_phase == 4:
@@ -1549,6 +1745,8 @@ func _on_player_gem_collected(count: int, bonus: int) -> void:
 		fx_manager.spawn_burst(player.global_position, Color(0.35, 0.92, 1.0), 8, 95.0, TAU, 2.2, 140.0, 0.30)
 	var tag = "+%d x%d" % [final_bonus, combo_multiplier] if combo_multiplier > 1 else "+%d" % final_bonus
 	_bump_combo(player.global_position + Vector2(0, -14), tag, Color(0.45, 0.96, 1.0))
+	if weapon_evo and current_mode != 3 and not tutorial_active and not skill_lab_active and not custom_map_active:
+		weapon_evo.add_xp(1, DisplayServer.get_name() != "headless")
 
 func _on_skill_equipped(_type: int, info: Dictionary) -> void:
 	if hud.has_method("update_skill_slots") and player.skill_manager:
@@ -2323,3 +2521,238 @@ func _wire_custom_node_recursive(root_node: Node) -> void:
 			var pad := cur as BouncePad
 			if not pad.launched.is_connected(_on_bounce_pad_triggered):
 				pad.launched.connect(_on_bounce_pad_triggered.bind(pad))
+
+# ==============================================================================
+# Riftosaur 2.0 Callbacks: Combat, Weapon Evolutions, Rift Portals & Bosses
+# ==============================================================================
+
+func _on_hud_attack() -> void:
+	if is_game_started and not is_game_over and not is_paused and player:
+		player.trigger_attack()
+
+func _on_player_attack_performed(pos: Vector2) -> void:
+	audio_manager.play_skill_activation()
+	if camera:
+		camera.add_impact_shake(2.2, 0.09)
+	if fx_manager:
+		fx_manager.spawn_slash_arc(pos, Color(1.0, 0.56, 0.20))
+		fx_manager.spawn_burst(pos + Vector2(18, -2), Color(1.0, 0.68, 0.22), 7, 110.0, PI * 0.7, 2.2, 80.0, 0.24)
+
+func _on_player_overdrive_started(_duration: float) -> void:
+	is_fever_active = true
+	audio_manager.play_combo(5)
+	audio_manager.set_music_pitch(1.10)
+	if camera:
+		camera.add_impact_shake(5.5, 0.22)
+	if fx_manager and player:
+		fx_manager.spawn_shockwave(player.global_position, 140.0, Color(1.0, 0.86, 0.22), 0.36, 3.5)
+		fx_manager.spawn_burst(player.global_position, Color(1.0, 0.9, 0.3), 18, 160.0, TAU, 3.0, 120.0, 0.45)
+		fx_manager.spawn_floating_text(player.global_position + Vector2(0, -24), "★ RIFT OVERDRIVE! ★", Color(1.0, 0.92, 0.28), 1.2)
+
+func _on_player_overdrive_ended() -> void:
+	is_fever_active = false
+	audio_manager.set_music_pitch(1.0)
+	if fx_manager and player:
+		fx_manager.spawn_shockwave(player.global_position, 65.0, Color(0.45, 0.95, 1.0), 0.24, 2.0)
+
+func _on_player_trap_survived(_trap_kind: int) -> void:
+	if is_game_over or current_mode == 3:
+		return
+	var pts: int = 150 * combo_multiplier
+	bonus_score += pts
+	player.add_gems(3, 0)
+	audio_manager.play_combo(3)
+	_bump_combo(player.global_position + Vector2(0, -22), "TRAP SURVIVED! +%d" % pts, Color(0.42, 1.0, 0.65))
+
+func _on_player_super_bounced(pos: Vector2) -> void:
+	var pts: int = 50 * combo_multiplier
+	bonus_score += pts
+	audio_manager.play_air_dash()
+	if camera:
+		camera.add_impact_shake(3.5, 0.14)
+	if fx_manager:
+		fx_manager.spawn_shockwave(pos, 78.0, Color(0.42, 1.0, 0.62), 0.26, 2.5)
+	_bump_combo(pos + Vector2(0, -18), "SUPER BOUNCE! +%d" % pts, Color(0.45, 1.0, 0.65))
+
+func _on_player_flow_hopped(pos: Vector2) -> void:
+	var pts: int = 25 * combo_multiplier
+	bonus_score += pts
+	if fx_manager:
+		fx_manager.spawn_burst(pos + Vector2(-4, 10), Color(0.35, 0.96, 1.0), 8, 95.0, PI * 0.7, 2.2, 120.0, 0.26)
+	_bump_combo(pos + Vector2(0, -16), "FLOW HOP!", Color(0.42, 0.98, 1.0))
+
+func _on_player_gravity_flipped(new_dir: float) -> void:
+	audio_manager.play_air_dash()
+	if fx_manager and player:
+		var col := Color(0.76, 0.36, 1.0) if new_dir < 0.0 else Color(0.28, 0.96, 1.0)
+		fx_manager.spawn_shockwave(player.global_position, 44.0, col, 0.20, 2.0)
+
+func _on_player_mech_ejected() -> void:
+	audio_manager.play_shield_break()
+	if camera:
+		camera.add_impact_shake(6.0, 0.22)
+	if fx_manager and player:
+		fx_manager.spawn_shockwave(player.global_position, 95.0, Color(1.0, 0.32, 0.55), 0.32, 3.0)
+		fx_manager.spawn_floating_text(player.global_position + Vector2(0, -22), "MECH EJECT! SAFE!", Color(1.0, 0.45, 0.65), 1.1)
+
+func _on_rift_ring_passed(ring: RiftRingScript, _p: Player) -> void:
+	var pts: int = ring.score_bonus * combo_multiplier
+	bonus_score += pts
+	audio_manager.play_air_dash()
+	if fx_manager:
+		fx_manager.spawn_shockwave(ring.global_position, 68.0, Color(0.35, 0.98, 1.0), 0.25, 2.5)
+	_bump_combo(ring.global_position + Vector2(0, -16), "BOOST RING! +%d" % pts, Color(0.35, 0.98, 1.0))
+
+func _on_xp_shard_collected(amount: int) -> void:
+	if weapon_evo and not is_game_over:
+		weapon_evo.add_xp(amount, DisplayServer.get_name() != "headless")
+
+func _on_weapon_xp_changed(cur_xp: int, next_xp: int, combat_lv: int) -> void:
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.update_xp(cur_xp, next_xp, combat_lv)
+
+func _on_weapon_level_up_choices_ready(combat_lv: int, choices: Array) -> void:
+	if is_game_over or is_paused or _stage_cleared:
+		return
+	if hud and hud.rift2_ui and not choices.is_empty():
+		_evo_draft_paused = true
+		_clear_all_held_inputs()
+		get_tree().paused = true
+		audio_manager.play_new_best()
+		hud.rift2_ui.show_evo_draft(combat_lv, choices)
+
+func _on_evo_chosen(evo_id: String) -> void:
+	if weapon_evo:
+		weapon_evo.apply_evolution(evo_id)
+	_evo_draft_paused = false
+	if not is_paused and not _stage_cleared:
+		get_tree().paused = false
+	if player:
+		player.invulnerability_timer = maxf(player.invulnerability_timer, 0.70)
+		player.perform_trick()
+
+func _on_weapon_evolution_applied(_evo_id: String, new_lv: int, info: Dictionary) -> void:
+	audio_manager.play_combo(mini(new_lv + 2, 5))
+	if fx_manager and player:
+		var col: Color = info.get("color", Color(0.4, 1.0, 0.72))
+		fx_manager.spawn_shockwave(player.global_position, 92.0, col, 0.30, 3.0)
+		var lbl := "★ %s EVOLVED! ★" % str(info.get("tag", "")) if new_lv >= 3 else "⚡ %s LV%d!" % [str(info.get("tag", "")), new_lv]
+		fx_manager.spawn_floating_text(player.global_position + Vector2(0, -24), lbl, col, 1.15)
+
+func _on_rift_dimension_started(_form: int, label_txt: String, duration: float, col: Color) -> void:
+	audio_manager.play_world_enter()
+	audio_manager.set_music_pitch(1.08)
+	if camera:
+		camera.add_impact_shake(5.5, 0.22)
+	if fx_manager and player:
+		fx_manager.spawn_shockwave(player.global_position, 150.0, col, 0.42, 3.5)
+		fx_manager.spawn_floating_text(player.global_position + Vector2(0, -24), label_txt, col, 1.2)
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.update_rift_banner(true, label_txt, duration, duration, col)
+
+func _on_rift_dimension_updated(rem: float, tot: float, form: int) -> void:
+	if hud and hud.rift2_ui and rift_dim:
+		hud.rift2_ui.update_rift_banner(true, rift_dim.get_form_label(form), rem, tot, rift_dim.get_form_color(form))
+
+func _on_rift_dimension_ended(_form: int) -> void:
+	audio_manager.play_flight_end()
+	if not is_fever_active:
+		audio_manager.set_music_pitch(1.0)
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.update_rift_banner(false, "", 0.0, 1.0, Color.WHITE)
+
+func _on_campaign_stage_selected(stage_id: int) -> void:
+	campaign_stage_id = clampi(stage_id, 0, 4)
+	if campaign_stage_id > 0 and current_mode == 3:
+		hud.select_mode(1)
+		current_mode = 1
+	if not is_game_started and not world_themes.is_empty():
+		current_world_index = clampi(campaign_stage_id - 1, 0, world_themes.size() - 1) if campaign_stage_id > 0 else 0
+		var t = world_themes[current_world_index]
+		if t and parallax_bg:
+			parallax_bg.apply_theme_immediate(t)
+		if t:
+			hud.update_world_name(t.world_name)
+
+func _on_next_stage_requested() -> void:
+	if campaign_stage_id > 0 and campaign_stage_id < 4:
+		campaign_stage_id += 1
+		if hud and hud.rift2_ui:
+			hud.rift2_ui.select_campaign_stage(campaign_stage_id)
+	restart_run()
+
+func _on_boss_started(_sid: int, b_name: String, m_hp: int, col: Color) -> void:
+	audio_manager.play_world_enter()
+	audio_manager.set_music_pitch(1.09)
+	if camera:
+		camera.add_impact_shake(6.5, 0.28)
+	if fx_manager and player:
+		fx_manager.spawn_shockwave(player.global_position + Vector2(180, -40), 180.0, col, 0.45, 3.5)
+		fx_manager.spawn_floating_text(player.global_position + Vector2(30, -28), "☠ BOSS: %s!" % b_name, col, 1.25)
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.show_boss_bar(b_name, m_hp, m_hp, 1, col)
+
+func _on_boss_hp_changed(cur_hp: int, m_hp: int, ph: int) -> void:
+	if hud and hud.rift2_ui and boss_encounter:
+		hud.rift2_ui.show_boss_bar(boss_encounter.boss_name, cur_hp, m_hp, ph, boss_encounter.boss_color)
+
+func _on_boss_phase_changed(new_phase: int, b_name: String) -> void:
+	audio_manager.play_combo(5)
+	audio_manager.set_music_pitch(1.13)
+	if camera:
+		camera.add_impact_shake(7.0, 0.28)
+	if fx_manager and player:
+		fx_manager.spawn_floating_text(player.global_position + Vector2(40, -26), "🔥 %s PHASE %d!" % [b_name, new_phase], Color(1.0, 0.32, 0.22), 1.2)
+
+func _on_boss_damaged(amount: int, _src: String, wpos: Vector2) -> void:
+	audio_manager.play_obstacle_break()
+	bonus_score += 35 * amount
+	if camera:
+		camera.add_impact_shake(3.0, 0.10)
+	if fx_manager:
+		fx_manager.spawn_floating_text(wpos + Vector2(-10, -24), "-%d" % amount, Color(1.0, 0.92, 0.32), 1.1)
+
+func _on_counter_orb_reflected(wpos: Vector2) -> void:
+	audio_manager.play_air_dash()
+	if fx_manager:
+		fx_manager.spawn_shockwave(wpos, 64.0, Color(1.0, 0.92, 0.25), 0.24, 2.8)
+		fx_manager.spawn_floating_text(wpos + Vector2(0, -18), "COUNTER BLAST!", Color(1.0, 0.95, 0.35), 1.15)
+
+func _on_boss_defeated(_sid: int, b_name: String, _fight_time: float) -> void:
+	audio_manager.play_new_best()
+	audio_manager.set_music_pitch(1.0)
+	_hitstop_timer = maxf(_hitstop_timer, 0.06)
+	bonus_score += 500
+	if save_service and current_mode != 3:
+		save_service.record_boss_defeat(false)
+		save_service.add_points(120, false)
+	if camera:
+		camera.add_impact_shake(8.0, 0.35)
+	if fx_manager and player:
+		fx_manager.spawn_shockwave(player.global_position + Vector2(120, -30), 220.0, Color(1.0, 0.92, 0.28), 0.55, 4.0)
+		fx_manager.spawn_floating_text(player.global_position + Vector2(0, -28), "★ %s SLAIN! +500 ★" % b_name, Color(1.0, 0.92, 0.28), 1.25)
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.hide_boss_bar()
+
+func _on_finish_portal_crossed(sid: int) -> void:
+	if _stage_cleared or is_game_over:
+		return
+	_stage_cleared = true
+	_clear_all_held_inputs()
+	audio_manager.play_new_best()
+	var stars: int = 1
+	if player and player.current_hearts >= player.max_hearts:
+		stars = 3
+	elif current_score >= 1200 or (player and player.current_hearts >= 2):
+		stars = 2
+	var bonus_pts: int = 150 + sid * 75
+	if save_service and current_mode != 3:
+		save_service.record_stage_clear(sid, stars, false)
+		save_service.add_points(bonus_pts, false)
+		save_service.update_mode_high_score(current_mode, current_score, distance_m, true)
+	if DisplayServer.get_name() != "headless":
+		get_tree().paused = true
+	if hud and hud.rift2_ui:
+		hud.rift2_ui.refresh_campaign_buttons()
+		var b_name: String = boss_encounter.boss_name if boss_encounter else "WORLD BOSS"
+		hud.rift2_ui.show_victory(sid, stars, current_score, bonus_pts, b_name)

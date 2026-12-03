@@ -40,7 +40,9 @@ func test_atomic_save_and_load() -> Variant:
 
 func test_high_score_update() -> Variant:
 	var service = SaveServiceScript.new()
+	service.data = service.get_default_data()
 	service.data["best_score"] = 500
+	service.data["mode_best_scores"]["1"] = 500
 	service.data["best_distance"] = 1000.0
 	service.data["total_runs"] = 5
 

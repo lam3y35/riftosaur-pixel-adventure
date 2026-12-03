@@ -8,16 +8,17 @@
 
 ## Overview
 
-**Riftosaur** is an original endless-runner platformer built in Godot Engine 4.x. It reimagines the classic desert runner with dynamic verticality, jumping/sliding/diving mechanics, active elemental abilities, flight pickups, and procedural generation across 4 distinct worlds (Plains, Jungle, Frozen, Volcanic).
+**Riftosaur 2.0** is an action-combat pixel-art dino platformer built in Godot Engine 4.x. It transforms the classic desert runner into a fast-paced arcade adventure with true algorithmic procedural generation, permanent **Rift Strike** combat, 5 Survivor-style auto-weapon evolutions, **True Fever Overdrive** rampages, wild **Rift Portals** (Gravity-Flip ceiling running, Cyber Rift-Mech, Plasma Surfboard), and a **4-World Stage Campaign** featuring multi-phase World Bosses and Finish Portals (alongside Endless Mode, Practice, Skill Lab, and a 10k Linked Map Builder).
 
-- **Current Version:** `v1.3.0` (Production Release)
+- **Current Version:** `v2.0.0` (Major Action-Combat Overhaul Release)
 - **Root Directory:** `C:\Users\Tweety\Desktop\DINO`
 - **Target Engine:** Godot Engine 4.7.2-stable official (`ed1daf0bf`)
 - **Render Mode:** `gl_compatibility` (OpenGL ES 3.0 compatible for broad mobile and desktop support)
 - **Logical Viewport:** 480 × 270 (16:9 pixel-perfect logical grid with nearest-neighbor scaling, locked 60 FPS / 60 Hz physics)
-- **Automated Test Suite:** 114 passing tests (100% pass rate) + 24/24 verified procedural patterns (Validator V1 & V2).
-- **Android Direct Install APK (Signed):** `releases/Riftosaur-debug.apk` (59.89 MB, SHA-256: `8A03B0D2567FE41BA3DD28492F9805424BA07C9B7AE36EA2C3730DA3B02E60B9`)
-- **Android Unsigned Release APK:** `releases/Riftosaur-release.apk` (55.37 MB, SHA-256: `644330A4EA98F023E0EB8F0F2AA7EE21E3FC02E5FF8C366172DBD7A811A57095`)
+- **Automated Test Suite:** 119 passing tests (100% pass rate) + 24/24 verified procedural patterns (Validator V1 & V2).
+- **Windows PC Standalone EXE:** `releases/Riftosaur.exe` (109.38 MB, SHA-256: `504F85B720E7D024F07EA04034946D86B0E1B4FAA46BCDDE87690491FFFDE3EE`)
+- **Android Direct Install APK (Signed):** `releases/Riftosaur-debug.apk` (60.06 MB, SHA-256: `9B337215679FF0964B53A42BACE268273D7F78F4D0C4C722E537E7268D3404DB`)
+- **Android Unsigned Release APK:** `releases/Riftosaur-release.apk` (55.53 MB, SHA-256: `25BD6CCAEB8BABBC8449F9DCD0DE14E666E86B25DB9594A651CBBF8C32B59158`)
 
 ---
 
@@ -45,6 +46,14 @@
    ```
 
 ---
+
+## What's New in v2.0.0 (Riftosaur 2.0 Core Overhaul)
+
+- **True Algorithmic Procedural Generation (`DynamicChunkComposer`):** Eliminates identical hardcoded opening runs—every new game composes fresh, speed-fair obstacle, platform, enemy, bounce-pad, and Rift Boost Ring layouts from meter 1 across 6 archetypes.
+- **Permanent Rift Strike Attack & Active Enemy AI:** Always-available `1.1s` cooldown fiery melee cleave + piercing Ember Bolt (`F`/`K`/`X`/Right-Click or `⚔ ATK` touch button), paired with swooping Pterodactyls, lunging chain-stompable Crawlers, pulsing Storm Clouds, and magnetized Combat XP Shards.
+- **5 Survivor Auto-Weapon Evolutions & True Fever Overdrive:** Level up mid-run via crisp 1-tap 3-card drafts (`Bone Sawblades` → *Inferno Chakrams*, `Plasma Spit` → *Homing Meteor Volley*, `Tesla Rift Arc` → *4-Target Thunder Storm*, `Sky Claws` → *Mid-Air Double Jump & Dive Shockwave*, `Apex Overdrive` → *Vampiric Heal & Perma-Magnet*). Hitting 10-combo unleashes 6s invincible **Rift Overdrive Rampage** smashing straight through obstacles + Dive-Slam Super-Bounces, Flow-Hops, and Trap Survival Bounties!
+- **Wild Rift Portals & Dimensions (`RiftDimensionManager`):** Mid-run spinning neon portals warp gameplay for 10–12s into **⇅ Gravity-Flip** (run upside-down on neon ceilings), **🤖 Cyber Rift-Mech** (armored twin-laser exosuit with eject shield), or **⚡ Plasma Surfboard** (`+105 px/s` wave-carving through Boost Rings & Gem Streams).
+- **4-World Stage Campaign, Multi-Phase Bosses & Finish Portals:** Play **Stages 1–4** or **∞ Endless** directly from the Start Menu, fight 4 unique multi-phase World Bosses (**Iron Rex**, **Canopy Hydra**, **Frost Wyrm**, **Magma Titan**) with Golden Counter-Orbs and Phase 2 Enrage, and cross the **Finish Portal** to unlock stages and earn 1–3 ★ Stars!
 
 ## What's New in v1.4.0
 

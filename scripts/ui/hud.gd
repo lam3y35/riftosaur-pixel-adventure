@@ -4,6 +4,7 @@ extends CanvasLayer
 const SaveService = preload("res://scripts/systems/save_service.gd")
 const ChallengeService = preload("res://scripts/systems/challenge_service.gd")
 const PracticeHubUI = preload("res://scripts/ui/practice_hub_ui.gd")
+const Riftosaur2UIScript = preload("res://scripts/ui/riftosaur_2_ui.gd")
 
 class _CosmeticPreviewCanvas extends Control:
 	var category: String = "obstacle"
@@ -241,6 +242,7 @@ const PS_ACTION_LABELS: Array[Array] = [
 ]
 var career_summary_label: Label
 var practice_hub: PracticeHubUI
+var rift2_ui: Riftosaur2UIScript
 var _skill_toast_tween: Tween
 var _world_toast_tween: Tween
 var _challenge_toast_tween: Tween
@@ -419,6 +421,14 @@ func _ready() -> void:
 	practice_hub = PracticeHubUI.new()
 	practice_hub.name = "PracticeHubUI"
 	add_child(practice_hub)
+	rift2_ui = Riftosaur2UIScript.new()
+	rift2_ui.name = "Riftosaur2UI"
+	add_child(rift2_ui)
+	var start_vbox := get_node_or_null("StartMenu/Panel/VBox") as VBoxContainer
+	if start_vbox:
+		rift2_ui.attach_to_start_menu(start_vbox)
+	if touch_controls:
+		rift2_ui.attach_atk_button(touch_controls)
 	_wire_menu_sfx()
 
 	if distance_label:
@@ -605,6 +615,8 @@ func bind_services(p_save: SaveService, p_challenge: ChallengeService) -> void:
 		practice_hub.bind_save_service(save_service)
 		if not practice_hub.map_skills_updated.is_connected(_on_loadout_skills_updated):
 			practice_hub.map_skills_updated.connect(_on_loadout_skills_updated)
+	if rift2_ui:
+		rift2_ui.bind_save_service(save_service)
 	_refresh_start_skills_btn()
 	if challenge_service:
 		if not challenge_service.challenge_unlocked.is_connected(_on_challenge_unlocked):
@@ -1100,6 +1112,9 @@ func show_start_menu(best_score: int, points: int = 0) -> void:
 	points_label.text = "💎 PTS: %05d" % points
 	_update_mascot_icons()
 	_refresh_start_skills_btn()
+	if rift2_ui:
+		rift2_ui.hide_all_overlays()
+		rift2_ui.refresh_campaign_buttons()
 	start_menu.visible = true
 	touch_controls.visible = false
 	skin_shop_dialog.visible = false
@@ -2918,6 +2933,8 @@ func apply_control_layout(is_left_handed: bool) -> void:
 	if _slide_hit_pad:
 		_slide_hit_pad.visible = show_slide
 		_slide_hit_pad.mouse_filter = Control.MOUSE_FILTER_STOP if show_slide else Control.MOUSE_FILTER_IGNORE
+	if rift2_ui:
+		rift2_ui.apply_atk_handed_layout(is_left_handed, show_pads and not _is_in_flight)
 
 	var pad_top := -48.0
 	var pad_bot := -4.0

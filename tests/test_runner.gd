@@ -115,6 +115,9 @@ func _register_tests() -> void:
 	var v4_script = load("res://tests/unit/test_v4_overhaul.gd")
 	if v4_script:
 		test_cases.append(v4_script.new())
+	var v5_script = load("res://tests/unit/test_v5_riftosaur_2_overhaul.gd")
+	if v5_script:
+		test_cases.append(v5_script.new())
 
 func _run_single_test(test_obj: Object, method_name: String) -> void:
 	# Check if test object has setup

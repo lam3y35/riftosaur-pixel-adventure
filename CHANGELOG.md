@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.0] - 2026-12-03 (Riftosaur 2.0: Dynamic Procedural Levels, Action-Combat & Weapon Evolutions, Rift Portals, and 4-World Boss Campaign)
+
+### Added & Improved
+- **True Algorithmic Procedural Generation (`scripts/world/dynamic_chunk_composer.gd`, `scripts/objects/rift_ring.gd`, `scripts/gameplay/endless_runner.gd`):**
+  - Replaced hardcoded identical opening chunks with dynamically composed, speed-fair algorithmic segments across 6 archetypes (*Split-Lane Action*, *Bounce Aerial*, *Combat Swarm*, *Rhythm Hurdle Mix*, *High-Risk Terrace*, *Biome Signature*) blended ~70/30 with signature handcrafted set-pieces.
+  - Added glowing procedural **Rift Boost Rings** awarding forward speed surge (`+95 px/s`), combo, and bonus score.
+- **Permanent Action-Combat, Active Enemy AI, Weapon Evolutions & True Fever Overdrive (`scripts/player/player.gd`, `scripts/obstacles/hazard.gd`, `scripts/objects/combat_projectile.gd`, `scripts/objects/xp_shard.gd`, `scripts/systems/weapon_evolution_system.gd`):**
+  - Added permanent `1.1s` cooldown **Rift Strike** (`F`/`K`/`X`/Right-Click + dedicated `⚔ ATK` button) firing a melee cleave + piercing Ember Bolt that slays enemies, breaks barriers, shatters traps, and damages bosses.
+  - Upgraded `Hazard` with active AI (swooping Pterodactyls, lunging Crawlers with Stomp-Chain multipliers, pulsing Storm Clouds) and HP + hit-flash `take_damage()`.
+  - Added 5 Survivor-style evolving auto-weapons (*Bone Sawblades*, *Plasma Spit*, *Tesla Rift Arc*, *Sky Claws* unlocking Mid-Air Double Jump & Dive Shockwaves, *Apex Overdrive* with Vampiric healing) drafted via snappy 1-tap level-up cards fueled by magnetized Combat XP Shards.
+  - Upgraded Fever Mode into **True Rift Overdrive Rampage** (invincible 6s obstacle-smashing surge at 10-combo with wider gem magnet and `0.65s` safe exit shield), plus **Dive-Slam Super-Bounce**, **Flow-Hop**, visible Near-Miss callouts, and **Trap Survival Bounties**.
+- **Wild Rift Portals & Dimensions (`scripts/objects/rift_portal.gd`, `scripts/gameplay/rift_dimension_manager.gd`):**
+  - Added mid-run neon Rift Portals warping gameplay for 10.5–11.5s into **Gravity-Flip** (neon ceiling track + tap-to-flip upside-down gravity), **Cyber Rift-Mech** (rapid twin lasers + 1-hit Mech Armor Eject shield), or **Plasma Surfboard** (`+105 px/s` wave-carving through Boost Rings & Gem Streams).
+- **4-World Stage Campaign, Multi-Phase World Bosses & Finish Portals (`scripts/gameplay/boss_encounter.gd`, `scripts/ui/riftosaur_2_ui.gd`, `scripts/systems/save_service.gd`):**
+  - Added Start Menu Campaign Stage selector (`∞ ENDLESS`, `S1–S4` with `★` star tracking), slim Stage Progress & Combat XP HUD bars, Boss HP/Phase banner, 1-tap Evolution Draft UI, and Stage Clear 3-Star Victory screen.
+  - Implemented 4 distinct multi-phase World Bosses (**Iron Rex**, **Canopy Hydra**, **Frost Wyrm**, **Magma Titan**) with Phase 2 Enrage at 50% HP, reflectable **Golden Counter-Orbs**, and victory **Finish Portals**.
+  - Extended `SaveService` with sanitized, HMAC-verified `campaign_progress` persistence (`unlocked_stage`, `stage_stars`, `bosses_defeated`).
+- **Verification & Builds (`tests/unit/test_v5_riftosaur_2_overhaul.gd`, `tests/unit/test_save_service.gd`, `export_presets.cfg`, `docs/index.html`):**
+  - Expanded L2 automated suite to **119/119 passing tests** (100% pass rate), L1 static validation (0 errors), Validator V1 & V2 (24/24 fair patterns), and L4 Android APK verification (`versionCode=6`, `versionName="2.0.0"`), plus refreshed `docs/index.html` with Windows PC `.exe` and Android APK downloads.
+
+---
+
 ## [1.4.0] - 2026-11-20 (Normal Game Skill Deck, Animated Enemies Guide, Fair Placement & Spacing, 10k Linked Builder, PS4 Overhaul, Flying Skill Rework & Overhang Fix)
 
 ### Added & Improved

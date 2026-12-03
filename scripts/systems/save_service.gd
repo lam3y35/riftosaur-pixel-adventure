@@ -152,7 +152,12 @@ func get_default_data() -> Dictionary:
 				"skill_3": "btn:10"
 			}
 		},
-		"unlocks": ["classic_desert"]
+		"unlocks": ["classic_desert"],
+		"campaign_progress": {
+			"unlocked_stage": 1,
+			"stage_stars": {"1": 0, "2": 0, "3": 0, "4": 0},
+			"bosses_defeated": 0
+		}
 	}
 
 func migrate_data(loaded_data: Dictionary) -> Dictionary:
@@ -383,6 +388,16 @@ func _sanitize_data(raw: Dictionary) -> Dictionary:
 							if s_val.begins_with("btn:") or s_val.begins_with("axis:"):
 								merged_dict[dk] = s_val
 					clean["settings"][k] = merged_dict
+
+	if typeof(raw.get("campaign_progress", null)) == TYPE_DICTIONARY:
+		var cp: Dictionary = raw["campaign_progress"]
+		clean["campaign_progress"]["unlocked_stage"] = clampi(_safe_int(cp.get("unlocked_stage", 1), 1), 1, 4)
+		clean["campaign_progress"]["bosses_defeated"] = clampi(_safe_int(cp.get("bosses_defeated", 0), 0), 0, MAX_RUNS)
+		if typeof(cp.get("stage_stars", null)) == TYPE_DICTIONARY:
+			var ss_raw: Dictionary = cp["stage_stars"]
+			for sk in ["1", "2", "3", "4"]:
+				if ss_raw.has(sk):
+					clean["campaign_progress"]["stage_stars"][sk] = clampi(_safe_int(ss_raw[sk], 0), 0, 3)
 
 	return clean
 
@@ -910,3 +925,46 @@ func _backup_corrupted_file(content: String) -> void:
 	if f:
 		f.store_string(content.left(65536))
 		f.close()
+
+# Riftosaur 2.0 Stage Campaign Progression
+func _ensure_campaign_progress() -> Dictionary:
+	if not data.has("campaign_progress") or typeof(data["campaign_progress"]) != TYPE_DICTIONARY:
+		data["campaign_progress"] = get_default_data()["campaign_progress"].duplicate(true)
+	var cp: Dictionary = data["campaign_progress"]
+	if not cp.has("stage_stars") or typeof(cp["stage_stars"]) != TYPE_DICTIONARY:
+		cp["stage_stars"] = {"1": 0, "2": 0, "3": 0, "4": 0}
+	return cp
+
+func get_campaign_unlocked_stage() -> int:
+	var cp := _ensure_campaign_progress()
+	return clampi(_safe_int(cp.get("unlocked_stage", 1), 1), 1, 4)
+
+func get_stage_stars(stage_id: int) -> int:
+	var cp := _ensure_campaign_progress()
+	var key := str(clampi(stage_id, 1, 4))
+	return clampi(_safe_int(cp["stage_stars"].get(key, 0), 0), 0, 3)
+
+func get_bosses_defeated() -> int:
+	var cp := _ensure_campaign_progress()
+	return maxi(_safe_int(cp.get("bosses_defeated", 0), 0), 0)
+
+func record_boss_defeat(do_save: bool = true) -> void:
+	var cp := _ensure_campaign_progress()
+	cp["bosses_defeated"] = clampi(_safe_int(cp.get("bosses_defeated", 0), 0) + 1, 0, MAX_RUNS)
+	if do_save:
+		save_game()
+	else:
+		_dirty = true
+
+func record_stage_clear(stage_id: int, stars: int, do_save: bool = true) -> void:
+	var sid: int = clampi(stage_id, 1, 4)
+	var st: int = clampi(stars, 1, 3)
+	var cp := _ensure_campaign_progress()
+	var key := str(sid)
+	cp["stage_stars"][key] = maxi(get_stage_stars(sid), st)
+	if sid < 4 and get_campaign_unlocked_stage() < sid + 1:
+		cp["unlocked_stage"] = sid + 1
+	if do_save:
+		save_game()
+	else:
+		_dirty = true

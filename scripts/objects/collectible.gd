@@ -32,10 +32,12 @@ func _physics_process(delta: float) -> void:
 		if not players.is_empty():
 			target_player = players[0] as Player
 
-	if is_instance_valid(target_player) and target_player.is_magnet_active:
+	var pull_active: bool = is_instance_valid(target_player) and (target_player.is_magnet_active or ("is_overdrive_active" in target_player and target_player.is_overdrive_active))
+	if pull_active:
+		var pull_radius: float = 310.0 if ("is_overdrive_active" in target_player and target_player.is_overdrive_active) else 240.0
 		var dist = global_position.distance_to(target_player.global_position)
-		if dist <= 240.0:
-			var pull_speed = 380.0 + (240.0 - dist) * 1.6
+		if dist <= pull_radius:
+			var pull_speed = 420.0 + (pull_radius - dist) * 1.8
 			var dir = (target_player.global_position - global_position).normalized()
 			global_position += dir * pull_speed * delta
 			base_y = position.y
